@@ -1,0 +1,4 @@
+Additional companion dependency:
+winrt-Windows.Devices.Radios==3.2.1
+
+This package provides Windows Wi-Fi and Bluetooth radio controls. It is already included in companion-requirements.txt; this file is reference documentation only.

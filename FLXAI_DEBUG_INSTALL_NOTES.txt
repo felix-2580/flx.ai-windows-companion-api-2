@@ -1,0 +1,28 @@
+FLX.AI Windows Companion — update and deployment notes
+
+This package is for the SECOND GitHub repository:
+felix-2580 / flx.ai_windows_companion_api
+
+Files to upload:
+- companion.py -> repository root (replace existing)
+- companion-requirements.txt -> repository root (add this file)
+- .github/workflows/build-windows-exe.yml -> same workflow path (replace existing)
+- README.md -> repository root (optional replacement)
+- FLXAI_DEBUG_INSTALL_NOTES.txt -> repository root (optional reference)
+- FLXAI_radio_dependency.txt -> repository root (optional reference)
+
+Build:
+1. Commit/push the files.
+2. Open GitHub Actions.
+3. Run "Build FLX.AI Windows Companion".
+4. Download the newest successful FLXAI-Companion-Windows artifact.
+5. Extract and run FLXAI-Companion.exe on the Windows PC.
+
+Test:
+Open http://127.0.0.1:8765/health on the same PC. Then test the website and companion together.
+
+The website repository is separate:
+felix-2580 / flx-ai-demo
+Its app.py and templates/index.html must stay there. Deploy app.py through Render when it changes.
+
+The TXT files are documentation only. The actual WinRT dependency is installed by GitHub Actions from companion-requirements.txt.
