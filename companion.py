@@ -248,8 +248,11 @@ def _activate_launched_app(pid: int | None, target: str, label: str, timeout: fl
 
 
 def launch(target: str, label: str) -> tuple[str, bool]:
+    # Keep launching separate from foreground activation. Once Windows accepts
+    # the launch request, a later focus/inspection error must not be reported
+    # to the user as an application-launch failure.
+    process = None
     try:
-        process = None
         if target.startswith("ms-") or target.endswith(":"):
             os.startfile(target)  # Windows URI/protocol handler
         elif target == "explorer.exe":
@@ -259,15 +262,19 @@ def launch(target: str, label: str) -> tuple[str, bool]:
             if not executable:
                 raise FileNotFoundError(target)
             process = subprocess.Popen([executable], shell=False)
+    except Exception as exc:
+        return f"Couldn't open {label}. Check that it is installed and available on this PC. ({type(exc).__name__}: {exc})", False
 
-        # URI handlers and single-instance apps may hand off to an existing
-        # process, so also search by executable/title when no new PID owns a window.
+    # The application has been launched successfully at this point. Window
+    # discovery and focus are best-effort and must never change that result.
+    try:
         activated = _activate_launched_app(process.pid if process else None, target, label)
-        if activated:
-            return f"Opened {label} and brought it to the foreground.", True
-        return f"Opened {label}. Windows did not allow FLX.AI to confirm foreground focus; use Alt+Tab if it remains behind another window.", True
     except Exception:
-        return f"Couldn't open {label}. Check that it is installed and available on this PC.", False
+        activated = False
+
+    if activated:
+        return f"Opened {label} and brought it to the foreground.", True
+    return f"Opened {label}. The launch succeeded, but FLX.AI couldn't confirm foreground focus.", True
 
 
 def open_website(name: str) -> tuple[str, bool]:
