@@ -124,18 +124,108 @@ def resolve_executable(target: str) -> str | None:
     return None
 
 
+def _window_text(hwnd: int) -> str:
+    length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return ""
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    ctypes.windll.user32.GetWindowTextW(hwnd, buffer, length + 1)
+    return buffer.value
+
+
+def _activate_window(hwnd: int) -> bool:
+    """Ask Windows to restore and foreground a visible application window."""
+    user32 = ctypes.windll.user32
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False
+    SW_RESTORE = 9
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.BringWindowToTop(hwnd)
+
+    # Attaching the input queues is a best-effort Windows-supported way to
+    # activate a window when the companion and target use different threads.
+    foreground = user32.GetForegroundWindow()
+    current_thread = user32.GetCurrentThreadId()
+    target_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    foreground_thread = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
+    attached = []
+    try:
+        for thread_id in {target_thread, foreground_thread}:
+            if thread_id and thread_id != current_thread:
+                if user32.AttachThreadInput(current_thread, thread_id, True):
+                    attached.append(thread_id)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetActiveWindow(hwnd)
+        user32.SetFocus(hwnd)
+        time.sleep(0.15)
+        return user32.GetForegroundWindow() == hwnd
+    finally:
+        for thread_id in reversed(attached):
+            user32.AttachThreadInput(current_thread, thread_id, False)
+
+
+def _activate_launched_app(pid: int | None, target: str, label: str, timeout: float = 3.0) -> bool:
+    """Find the launched app's top-level window, including already-running apps."""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.windll.user32
+    target_exe = Path(target).name.lower()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        matches = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def enum_callback(hwnd, _):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            title = _window_text(hwnd).strip()
+            if not title:
+                return True
+            process_id = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+            window_pid = process_id.value
+            same_pid = pid is not None and window_pid == pid
+            process_match = False
+            try:
+                import psutil
+                process_name = psutil.Process(window_pid).name().lower()
+                process_match = bool(target_exe and process_name == target_exe)
+            except Exception:
+                pass
+            label_match = label.casefold() in title.casefold()
+            if same_pid or process_match or label_match:
+                # Prefer the exact process, then a matching application title.
+                matches.append((0 if same_pid else 1 if process_match else 2, hwnd))
+            return True
+
+        user32.EnumWindows(enum_callback, 0)
+        if matches:
+            matches.sort(key=lambda item: item[0])
+            if _activate_window(matches[0][1]):
+                return True
+        time.sleep(0.12)
+    return False
+
+
 def launch(target: str, label: str) -> tuple[str, bool]:
     try:
+        process = None
         if target.startswith("ms-") or target.endswith(":"):
             os.startfile(target)  # Windows URI/protocol handler
         elif target == "explorer.exe":
-            subprocess.Popen([target], shell=False)
+            process = subprocess.Popen([target], shell=False)
         else:
             executable = resolve_executable(target)
             if not executable:
                 raise FileNotFoundError(target)
-            subprocess.Popen([executable], shell=False)
-        return f"Opened {label}.", True
+            process = subprocess.Popen([executable], shell=False)
+
+        # URI handlers and single-instance apps may hand off to an existing
+        # process, so also search by executable/title when no new PID owns a window.
+        activated = _activate_launched_app(process.pid if process else None, target, label)
+        if activated:
+            return f"Opened {label} and brought it to the foreground.", True
+        return f"Opened {label}. Windows did not allow FLX.AI to confirm foreground focus; use Alt+Tab if it remains behind another window.", True
     except Exception:
         return f"Couldn't open {label}. Check that it is installed and available on this PC.", False
 
@@ -462,6 +552,46 @@ def screenshot() -> tuple[str, bool]:
         return "Couldn't capture a screenshot. Check that pyautogui and desktop permissions are available.", False
 
 
+def manage_active_window(command: str) -> tuple[str, bool]:
+    """Manage the currently foreground Windows window."""
+    if os.name != "nt":
+        return "Window management is only supported on Windows.", False
+
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or not user32.IsWindow(hwnd):
+        return "No active window was found.", False
+
+    actions = {
+        "minimize window": (6, "minimized"),
+        "minimise window": (6, "minimized"),
+        "maximize window": (3, "maximized"),
+        "maximise window": (3, "maximized"),
+        "restore window": (9, "restored"),
+    }
+    if command in actions:
+        show_command, description = actions[command]
+        user32.ShowWindow(hwnd, show_command)
+        time.sleep(0.1)
+        if command in {"minimize window", "minimise window"}:
+            confirmed = user32.IsIconic(hwnd)
+        elif command in {"maximize window", "maximise window"}:
+            confirmed = bool(user32.IsZoomed(hwnd))
+        else:
+            confirmed = not user32.IsIconic(hwnd) and not user32.IsZoomed(hwnd)
+        return (f"Active window {description}." if confirmed else
+                f"Windows received the request to {description} the active window, but the state change could not be confirmed."), bool(confirmed)
+
+    if command == "close window":
+        WM_CLOSE = 0x0010
+        posted = bool(user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
+        if posted:
+            return "Close request sent to the active window.", True
+        return "Windows could not send a close request to the active window.", False
+
+    return "Unsupported window-management command.", False
+
+
 def process_command(raw: str, confirmed: bool = False) -> dict:
     original = (raw or "").strip()
     if not original:
@@ -469,6 +599,14 @@ def process_command(raw: str, confirmed: bool = False) -> dict:
     if len(original) > 500:
         return result("Please keep commands under 500 characters.", False, original)
     command = normalize(original).replace("wi-fi", "wifi").replace("wi fi", "wifi")
+
+    # Window management: target the currently foreground window.
+    if command in {
+        "minimize window", "minimise window", "maximize window",
+        "maximise window", "restore window", "close window",
+    }:
+        msg, ok = manage_active_window(command)
+        return result(msg, ok, original)
 
     # 1. Google search: only the explicit leading word "search" triggers a search.
     m = re.match(r"^search\b(.*)$", original, re.I)
