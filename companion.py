@@ -124,6 +124,42 @@ def resolve_executable(target: str) -> str | None:
     return None
 
 
+def _configure_user32():
+    """Set pointer-sized Win32 signatures so HWND values work on 64-bit Windows."""
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsZoomed.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.SetActiveWindow.argtypes = [wintypes.HWND]
+    user32.SetActiveWindow.restype = wintypes.HWND
+    user32.SetFocus.argtypes = [wintypes.HWND]
+    user32.SetFocus.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    return user32
+
+
 def _window_text(hwnd: int) -> str:
     length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
     if length <= 0:
@@ -135,7 +171,7 @@ def _window_text(hwnd: int) -> str:
 
 def _activate_window(hwnd: int) -> bool:
     """Ask Windows to restore and foreground a visible application window."""
-    user32 = ctypes.windll.user32
+    user32 = _configure_user32()
     if not hwnd or not user32.IsWindow(hwnd):
         return False
     SW_RESTORE = 9
@@ -168,7 +204,7 @@ def _activate_launched_app(pid: int | None, target: str, label: str, timeout: fl
     """Find the launched app's top-level window, including already-running apps."""
     if os.name != "nt":
         return False
-    user32 = ctypes.windll.user32
+    user32 = _configure_user32()
     target_exe = Path(target).name.lower()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -181,7 +217,8 @@ def _activate_launched_app(pid: int | None, target: str, label: str, timeout: fl
             title = _window_text(hwnd).strip()
             if not title:
                 return True
-            process_id = ctypes.c_ulong()
+            from ctypes import wintypes
+            process_id = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
             window_pid = process_id.value
             same_pid = pid is not None and window_pid == pid
@@ -557,7 +594,7 @@ def manage_active_window(command: str) -> tuple[str, bool]:
     if os.name != "nt":
         return "Window management is only supported on Windows.", False
 
-    user32 = ctypes.windll.user32
+    user32 = _configure_user32()
     hwnd = user32.GetForegroundWindow()
     if not hwnd or not user32.IsWindow(hwnd):
         return "No active window was found.", False
