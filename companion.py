@@ -181,7 +181,10 @@ def _activate_window(hwnd: int) -> bool:
     # Attaching the input queues is a best-effort Windows-supported way to
     # activate a window when the companion and target use different threads.
     foreground = user32.GetForegroundWindow()
-    current_thread = user32.GetCurrentThreadId()
+    # GetCurrentThreadId belongs to Kernel32, not User32.
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetCurrentThreadId.restype = ctypes.c_ulong
+    current_thread = kernel32.GetCurrentThreadId()
     target_thread = user32.GetWindowThreadProcessId(hwnd, None)
     foreground_thread = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
     attached = []
