@@ -255,15 +255,24 @@ def launch(target: str, label: str) -> tuple[str, bool]:
     try:
         if target.startswith("ms-") or target.endswith(":"):
             os.startfile(target)  # Windows URI/protocol handler
-        elif target == "explorer.exe":
-            process = subprocess.Popen([target], shell=False)
         else:
             executable = resolve_executable(target)
-            if not executable:
-                raise FileNotFoundError(target)
-            process = subprocess.Popen([executable], shell=False)
+            try:
+                # Prefer a resolved executable path when available.
+                # Explorer is also launched through the Windows shell to avoid
+                # relying on the Companion process working directory.
+                if executable:
+                    process = subprocess.Popen([executable], shell=False)
+                else:
+                    raise FileNotFoundError(target)
+            except Exception:
+                # ShellExecute/ os.startfile can resolve Windows App Paths,
+                # packaged-app aliases and registered executable handlers
+                # that shutil.which() and direct Popen() do not discover.
+                # If this also fails, return the real Windows launch error.
+                os.startfile(target)
     except Exception as exc:
-        return f"Couldn't open {label}. Check that it is installed and available on this PC. ({type(exc).__name__}: {exc})", False
+        return f"Couldn't open {label}. Windows launch error: {type(exc).__name__}: {exc}", False
 
     # The application has been launched successfully at this point. Window
     # discovery and focus are best-effort and must never change that result.
