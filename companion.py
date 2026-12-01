@@ -248,43 +248,25 @@ def _activate_launched_app(pid: int | None, target: str, label: str, timeout: fl
 
 
 def launch(target: str, label: str) -> tuple[str, bool]:
-    # Keep launching separate from foreground activation. Once Windows accepts
-    # the launch request, a later focus/inspection error must not be reported
-    # to the user as an application-launch failure.
-    process = None
+    # Launch the application only. Foreground detection and window activation
+    # are intentionally disabled; opening behind the browser is acceptable.
     try:
         if target.startswith("ms-") or target.endswith(":"):
             os.startfile(target)  # Windows URI/protocol handler
         else:
             executable = resolve_executable(target)
-            try:
-                # Prefer a resolved executable path when available.
-                # Explorer is also launched through the Windows shell to avoid
-                # relying on the Companion process working directory.
-                if executable:
-                    process = subprocess.Popen([executable], shell=False)
-                else:
-                    raise FileNotFoundError(target)
-            except Exception:
-                # ShellExecute/ os.startfile can resolve Windows App Paths,
-                # packaged-app aliases and registered executable handlers
-                # that shutil.which() and direct Popen() do not discover.
-                # If this also fails, return the real Windows launch error.
+            if executable:
+                try:
+                    subprocess.Popen([executable], shell=False)
+                except Exception:
+                    # Let Windows resolve App Paths, packaged-app aliases,
+                    # and registered application handlers.
+                    os.startfile(target)
+            else:
                 os.startfile(target)
+        return f"Opened {label}.", True
     except Exception as exc:
         return f"Couldn't open {label}. Windows launch error: {type(exc).__name__}: {exc}", False
-
-    # The application has been launched successfully at this point. Window
-    # discovery and focus are best-effort and must never change that result.
-    try:
-        activated = _activate_launched_app(process.pid if process else None, target, label)
-    except Exception:
-        activated = False
-
-    if activated:
-        return f"Opened {label} and brought it to the foreground.", True
-    return f"Opened {label}. The launch succeeded, but FLX.AI couldn't confirm foreground focus.", True
-
 
 def open_website(name: str) -> tuple[str, bool]:
     url = WEBSITES[name]
