@@ -6,3 +6,4 @@ screen-brightness-control>=0.23
 PyAutoGUI>=0.9.54
 pyinstaller>=6.0
 winrt-Windows.Devices.Radios==3.2.1
+psutil>=5.9,<8
