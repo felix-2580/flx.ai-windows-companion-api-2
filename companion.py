@@ -23,7 +23,7 @@ from flask_cors import CORS
 APP = Flask(__name__)
 CORS(APP, resources={r"/*": {"origins": [
     "https://flx-ai-demo.onrender.com", "http://127.0.0.1:5000",
-    "http://localhost:5000", "null"
+    "http://localhost:5000"
 ]}}, methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type"])
 
 SAFE_OPERATORS = {
@@ -315,8 +315,15 @@ def known_folder(name: str) -> Path | None:
 
 
 def set_volume(command: str) -> tuple[str, bool]:
-    """Set the default Windows playback volume using pycaw."""
+    """Set playback volume with COM initialized on this Flask request thread."""
+    com_initialized = False
+    comtypes_module = None
     try:
+        import comtypes
+        comtypes_module = comtypes
+        comtypes.CoInitialize()
+        com_initialized = True
+
         from ctypes import POINTER, cast
         from comtypes import CLSCTX_ALL
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
@@ -336,7 +343,6 @@ def set_volume(command: str) -> tuple[str, bool]:
 
         current = round(float(endpoint.GetMasterVolumeLevelScalar()) * 100)
         target = None
-
         match = re.fullmatch(r"(?:set|change) volume to (\d{1,3})(?:\s*(?:%|percent))?", command)
         if match:
             target = int(match.group(1))
@@ -382,6 +388,12 @@ def set_volume(command: str) -> tuple[str, bool]:
             "Check that the companion was built with pycaw and comtypes and that Windows has an active playback device.",
             False,
         )
+    finally:
+        if com_initialized and comtypes_module is not None:
+            try:
+                comtypes_module.CoUninitialize()
+            except Exception:
+                pass
 
 
 def set_brightness(command: str) -> tuple[str, bool]:
