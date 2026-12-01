@@ -31,6 +31,10 @@ Then open the hosted FLX.AI website on the same PC and test commands.
 
 This repository is only for the Windows companion. Do not put the website's `app.py` or `templates/index.html` here. Those remain in the separate `flx-ai-demo` repository and are deployed through Render.
 
+## Dependencies and volume control
+
+`psutil` is required for CPU, memory, battery, disk, process, and network information. Pycaw and comtypes are used for playback volume; COM is initialized per request thread by the companion.
+
 ## Radio behaviour
 
 The companion uses the Windows radio API for Wi-Fi and Bluetooth. It must not disable network or Plug-and-Play adapters as a fallback. If Windows denies radio access or the radio is unavailable, the companion reports the issue and opens the relevant Settings page.
